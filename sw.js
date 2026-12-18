@@ -1,6 +1,6 @@
 /* 永豐帳務 service worker: caches the app shell only (never api.github.com, never data), shows push
    notifications, opens the app when one is tapped, and sets the app badge. */
-const CACHE = 'sp-app-1.0.0-1';
+const CACHE = 'sp-app-1.1.0-1';
 const ASSETS = ['./', 'index.html', 'app.js', 'crypto.js', 'style.css', 'manifest.webmanifest', 'demo-data.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => {

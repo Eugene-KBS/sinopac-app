@@ -1,7 +1,7 @@
 import { b64u, parseSetup, decryptEnvelope } from './crypto.js';
 
-const VERSION = '1.0.0';
-const LS = { setup: 'sp.setup', token: 'sp.token', env: 'sp.env', dev: 'sp.dev', vapid: 'sp.vapid' };
+const VERSION = '1.1.0';
+const LS = { setup: 'sp.setup', token: 'sp.token', env: 'sp.env', dev: 'sp.dev', vapid: 'sp.vapid', pend: 'sp.pend' };
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
@@ -27,6 +27,16 @@ function el(tag, attrs, ...kids) {
 const fmt = (n) => (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-US');
 const md = (d) => (d || '').slice(5).replace('-', '/');
 const ymd = (d) => (d || '').replace(/-/g, '/');
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const srcLbl = (a) => (a.balanceAsOf ? `${md(a.balanceAsOf)} ${a.balanceSrc === 'manual' ? '手動' : '銀行'}` : '');
+/* 手動餘額 (1.1.0): sent but not yet in the data — kept on this device until a snapshot newer than the send arrives */
+function pend() { try { return JSON.parse(store.get(LS.pend) || '{}') || {}; } catch (e) { return {}; } }
+function prunePend() {
+  const p = pend(), gen = Date.parse(S.data?.generated_at || '') || 0;
+  for (const k of Object.keys(p)) if (!(p[k] && p[k].ts > gen)) delete p[k];
+  store.set(LS.pend, JSON.stringify(p));
+  return p;
+}
 const daysTo = (iso) => { const t = new Date(); t.setHours(0, 0, 0, 0); return Math.round((new Date(iso + 'T00:00:00') - t) / 864e5); };
 const svgGear = () => {
   const ns = 'http://www.w3.org/2000/svg';
@@ -102,15 +112,18 @@ function status(st) {
 const row = (l, v, bold) => el('div', { class: 'row' }, el('span', { class: 'lbl' }, l), el('span', { class: 'num' }, v, bold ? el('b', {}, bold) : null));
 const tx = (d, m, sub, a) => el('div', { class: 'tx' }, el('span', { class: 'd', text: md(d) }), el('span', { class: 'm' }, m, sub ? el('small', { text: sub }) : null), el('span', { class: 'num', text: a }));
 
-function acct(a, i, data) {
+function acct(a, i, data, P) {
   const list = data.deposits_tx.filter((t) => t.acctLast4 === a.last4).slice().reverse().slice(0, 6);
   const cur = a.currency === 'USD' ? 'USD ' : '';
+  const twd = a.currency === 'TWD', p = twd ? (P || {})[a.last4] : null;
   const det = el('div', { class: 'det' },
     list.length ? [el('h4', { text: '近期交易' }), list.map((t) => el('div', { class: 'r' }, el('span', { text: `${md(t.date)} ${t.desc}` }), el('span', { class: 'num ' + (t.amount > 0 ? 'pos' : 'neg'), text: (t.amount > 0 ? '+' : '') + fmt(t.amount) })))]
       : el('div', { class: 'lbl', text: '近期無交易' }),
+    twd ? el('button', { class: 'btn alt sm', text: p ? '重新填寫目前餘額' : '更新目前餘額', onclick: (e) => { e.stopPropagation(); openBalance(a); } }) : null,
     a.monthEnd && a.monthEnd.length ? [el('h4', { text: '月底餘額' }), a.monthEnd.map((m) => el('div', { class: 'r' }, el('span', { text: m.month.replace('-', '/') + (m.note ? `（${m.note}）` : '') }), el('span', { class: 'num', text: fmt(m.balance) })))] : null);
   const box = el('div', { class: 'acct' + (i === 0 ? ' first' : '') + (S.open[i] ? ' open' : '') },
-    el('div', { class: 'top' }, el('span', {}, a.name, el('br'), el('small', { text: '••••' + a.last4 })), el('span', { class: 'num', text: cur + fmt(a.balance) })), det);
+    el('div', { class: 'top' }, el('span', {}, a.name, el('br'), el('small', { text: '••••' + a.last4 + (p ? `・待更新：${md(p.as_of)} 手動` : twd && srcLbl(a) ? `・${srcLbl(a)}` : '') })),
+      el('span', { class: 'num' + (p ? ' pend' : ''), text: cur + fmt(p ? p.balance : a.balance) })), det);
   box.addEventListener('click', () => { box.classList.toggle('open'); S.open[i] = box.classList.contains('open'); });
   return box;
 }
@@ -121,7 +134,10 @@ function render() {
   const cd = cls === 'ok' ? '' : (n < 0 ? `已逾期 ${-n} 天` : n === 0 ? '今天截止' : `還有 ${n} 天`);
   const pct = Math.max(0, Math.min(100, (c.limit - c.available) / c.limit * 100));
   const bar = el('i'); bar.style.width = pct + '%';
-  const tot = D.accounts.filter((a) => a.currency === 'TWD').reduce((s, a) => s + a.balance, 0);
+  const P = prunePend();
+  const tw = D.accounts.filter((a) => a.currency === 'TWD');
+  const tot = tw.reduce((s, a) => s + (P[a.last4] ? P[a.last4].balance : a.balance), 0);
+  const hand = tw.some((a) => P[a.last4] || a.balanceSrc === 'manual');
   const segs = ['未出帳', ...c.statements.map((s) => s.period.replace('-', '/'))];
   let list, sumLbl;
   if (S.seg === 0) { list = c.recentSpends.map((x) => ({ d: x.date, m: x.desc, a: x.amount, s: x.time || '' })); sumLbl = '未出帳合計'; }
@@ -145,7 +161,9 @@ function render() {
       el('div', { class: 'bar' }, bar),
       el('div', { class: 'note', text: `本期應繳組成：上期未繳 ${fmt(b.carriedOver)} + 新增消費 ${fmt(b.newCharges)} + 循環利息 ${fmt(b.revolvingInterest)}${b.penalty ? ` + 違約金 ${fmt(b.penalty)}` : ''}` })),
     el('h2', { text: '存款' }),
-    el('div', { class: 'card' }, el('div', { class: 'lbl', text: '台幣存款合計' }), el('div', { class: 'big', text: fmt(tot) }), D.accounts.map((a, i) => acct(a, i, D))),
+    el('div', { class: 'card' }, el('div', { class: 'lbl', text: hand ? '台幣存款合計（含手動填寫）' : '台幣存款合計' }), el('div', { class: 'big', text: fmt(tot) }),
+      D.accounts.map((a, i) => acct(a, i, D, P)),
+      el('div', { class: 'note', text: '每個帳戶旁邊標的是那個數字的日期：「銀行」來自對帳單或通知，「手動」是你填的；以日期較新的為準。點帳戶可以更新目前餘額。' })),
     el('h2', { text: '刷卡紀錄' }),
     el('div', { class: 'card' },
       el('div', { class: 'seg' }, segs.map((s, i) => el('button', { class: i === S.seg ? 'on' : '', onclick: () => { S.seg = i; render(); } }, s))),
@@ -195,6 +213,43 @@ function showSetup(err) {
 async function loadDemo() {
   try { S.data = await (await fetch('demo-data.json')).json(); S.demo = true; S.err = ''; render(); }
   catch (e) { showSetup('讀不到示範資料。'); }
+}
+
+/* ---------- 手動餘額 sheet (1.1.0) ---------- */
+const BAL_MAX = 2000000000, BAL_DAYS = 60;
+function openBalance(a) {
+  const msg = el('div', { class: 'msg', hidden: true });
+  const say = (t) => { msg.textContent = t; msg.hidden = !t; };
+  const min = new Date(Date.now() - BAL_DAYS * 864e5);
+  const minIso = `${min.getFullYear()}-${String(min.getMonth() + 1).padStart(2, '0')}-${String(min.getDate()).padStart(2, '0')}`;
+  const val = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: '照永豐 App 上的數字填，整數', 'aria-label': '目前餘額（元）' });
+  const day = el('input', { type: 'date', value: todayIso(), min: minIso, max: todayIso(), 'aria-label': '餘額日期' });
+  const close = () => shade.remove();
+  const send = el('button', { class: 'btn', text: '送出' });
+  send.onclick = async () => {
+    const t = String(val.value || '').normalize('NFKC').replace(/[,\s]/g, '');
+    if (!t) return say('請填入目前餘額（元）。');
+    if (!/^\d{1,10}$/.test(t) || +t > BAL_MAX) return say('餘額請填 0 到 20 億之間的整數，不要有小數、單位或文字。');
+    const d = day.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > todayIso() || d < minIso) return say(`日期要在今天或 ${BAL_DAYS} 天內。`);
+    if (S.demo) return say('示範模式不會送出。');
+    send.disabled = true; say('送出中…');
+    try {
+      await postIssue('sp-bal', { last4: a.last4, balance: +t, as_of: d, ts: Math.floor(Date.now() / 1000), dev: devId() });
+      const p = pend(); p[a.last4] = { balance: +t, as_of: d, ts: Date.now() }; store.set(LS.pend, JSON.stringify(p));
+      close(); render();
+    } catch (e) { say(e.message || '送出失敗'); send.disabled = false; }
+  };
+  const shade = el('div', { class: 'shade', onclick: (e) => { if (e.target === shade) close(); } },
+    el('div', { class: 'sheet', role: 'dialog', 'aria-label': '更新目前餘額' },
+      el('h3', { text: '更新目前餘額' }),
+      el('div', { class: 'note', text: `${a.name} ••••${a.last4}　現在顯示 ${fmt(a.balance)}${srcLbl(a) ? `（${srcLbl(a)}）` : ''}` }),
+      el('label', { class: 'f', text: '目前餘額（元）' }), val,
+      el('label', { class: 'f', text: '餘額日期' }), day,
+      send, el('button', { class: 'btn alt', text: '取消', onclick: close }), msg,
+      el('div', { class: 'note', text: '明天 12:17 更新後生效。之後對帳單或通知的日期比你填的新，就改顯示銀行的數字；對帳單算出來和你填的不同，會在「通知」提醒。' })));
+  document.body.append(shade);
+  val.focus();
 }
 
 /* ---------- settings sheet ---------- */

@@ -15,6 +15,13 @@
    "last4": "1111",
    "balance": 52400,
    "fixed": 0,
+   "balanceAsOf": "2026-11-20",
+   "balanceSrc": "manual",
+   "manual": {
+    "balance": 52400,
+    "as_of": "2026-11-20",
+    "entered": "2026-11-20"
+   },
    "monthEnd": [
     {
      "month": "2026-08",
@@ -31,7 +38,7 @@
     {
      "month": "2026-11",
      "balance": 52400,
-     "note": "11/20 即時"
+     "note": "11/20 手動"
     }
    ]
   },
@@ -41,6 +48,8 @@
    "last4": "2222",
    "balance": 8800,
    "fixed": 0,
+   "balanceAsOf": "2026-11-10",
+   "balanceSrc": "bank",
    "monthEnd": [
     {
      "month": "2026-08",
@@ -57,7 +66,7 @@
     {
      "month": "2026-11",
      "balance": 8800,
-     "note": "11/20 即時"
+     "note": "11/10 銀行"
     }
    ]
   },
@@ -86,7 +95,7 @@
   {
    "month": "2026-11",
    "twd": 61200,
-   "note": "11/20 即時"
+   "note": "各帳戶最新已知（最早 11/10）"
   }
  ],
  "deposits_tx": [
